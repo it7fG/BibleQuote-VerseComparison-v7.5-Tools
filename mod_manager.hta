@@ -1,0 +1,533 @@
+<!DOCTYPE html>
+<html>
+<head>
+<HTA:APPLICATION
+    ID="bqModMgr"
+    APPLICATIONNAME="BQ ModManager"
+    BORDER="thick"
+    CAPTION="yes"
+    MAXIMIZEBUTTON="yes"
+    MINIMIZEBUTTON="yes"
+    SCROLL="yes"
+    SINGLEINSTANCE="yes"
+    SYSMENU="yes"
+    WINDOWSTATE="normal"
+    CONTEXTMENU="yes"
+    SELECTION="yes"
+    INNERBORDER="no"
+    NAVIGABLE="yes"
+/>
+<meta http-equiv="x-ua-compatible" content="ie=edge">
+<meta http-equiv="Content-Type" content="text/html; charset=utf-8">
+<title>Менеджер модулей — BibleQuote 7.5</title>
+<style>
+html, body { margin:0; padding:0; font-family:"Segoe UI", Tahoma, Arial, sans-serif; font-size:13px; background:#fff; color:#1a1a1a; }
+#top { position:sticky; top:0; padding:8px 12px; background:#eef2f7; border-bottom:1px solid #b8c2cf; z-index:10; }
+#top .row { display:flex; flex-wrap:wrap; gap:8px; align-items:center; padding:3px 0; }
+#top input[type=text], #top select, #top button { padding:4px 8px; font-size:13px; font-family:inherit; }
+#top button { cursor:pointer; }
+#status { margin-left:auto; color:#555; font-style:italic; }
+#summary { padding:6px 12px; background:#f9fafb; border-bottom:1px solid #e1e5ea; font-size:12px; color:#666; }
+table { width:100%; border-collapse:collapse; font-size:13px; }
+th, td { padding:6px 10px; text-align:left; border-bottom:1px solid #eee; vertical-align:top; }
+th { background:#f4f6f9; position:sticky; top:80px; cursor:pointer; user-select:none; }
+th:hover { background:#e9edf3; }
+tr:hover { background:#fafbfc; }
+.lang-rus { color:#0a5; font-weight:bold; }
+.lang-ukr { color:#06b; font-weight:bold; }
+.lang-eng { color:#a05; font-weight:bold; }
+.lang-other { color:#888; }
+.type-bible { background:#e8f5e9; padding:1px 5px; border-radius:3px; font-size:11px; }
+.type-strong { background:#fff3e0; padding:1px 5px; border-radius:3px; font-size:11px; }
+.type-comm { background:#e3f2fd; padding:1px 5px; border-radius:3px; font-size:11px; }
+.type-book { background:#f3e5f5; padding:1px 5px; border-radius:3px; font-size:11px; }
+.type-dict { background:#fce4ec; padding:1px 5px; border-radius:3px; font-size:11px; }
+.type-unknown { background:#fafafa; padding:1px 5px; border-radius:3px; font-size:11px; color:#999; }
+.sect { font-size:11px; color:#666; }
+.folder { font-family:Consolas, "Lucida Console", monospace; color:#666; font-size:12px; }
+.actions button { padding:2px 8px; font-size:11px; margin-right:4px; }
+.btn-del { background:#fee; border:1px solid #c66; color:#900; }
+.btn-del:hover { background:#fdd; }
+.btn-open { background:#eef; border:1px solid #66c; color:#009; }
+.btn-open:hover { background:#dde; }
+#log { padding:10px 12px; background:#fff8dc; border-top:1px solid #ddd; font-family:Consolas, monospace; font-size:12px; max-height:140px; overflow:auto; white-space:pre-wrap; display:none; }
+</style>
+</head>
+<body>
+
+<div id="top">
+    <div class="row">
+        <strong>Менеджер модулей</strong>
+        <input type="text" id="filter" placeholder="Фильтр (имя, папка, краткое)" style="width:280px" oninput="render()">
+        <select id="langFilter" onchange="render()">
+            <option value="">Все языки</option>
+            <option value="rus">Русский</option>
+            <option value="ukr">Українська</option>
+            <option value="eng">English</option>
+            <option value="other">Другие</option>
+        </select>
+        <select id="sectFilter" onchange="render()">
+            <option value="">Все разделы</option>
+            <option value="Bibles">Bibles</option>
+            <option value="Books">Books</option>
+            <option value="Commentaries">Commentaries</option>
+            <option value="Dictionaries">Dictionaries</option>
+        </select>
+        <select id="typeFilter" onchange="render()">
+            <option value="">Все типы</option>
+            <option value="bible">Только Библии</option>
+            <option value="strong">Со Стронгом</option>
+            <option value="comm">Комментарии</option>
+            <option value="book">Книги</option>
+            <option value="dict">Словари</option>
+            <option value="unknown">Без типа</option>
+        </select>
+        <button onclick="rescan()">↻ Обновить</button>
+        <button onclick="openLibrary()">📂 Папка Library</button>
+        <button onclick="addModule()">➕ Добавить...</button>
+        <button onclick="runReset()">🧹 Сбросить состояние</button>
+        <button onclick="openStateDir()">📁 Папка состояния</button>
+        <button onclick="toggleLog()">📋 Лог</button>
+        <span id="status">Загрузка...</span>
+    </div>
+</div>
+<div id="summary"></div>
+<table id="grid">
+    <thead>
+        <tr>
+            <th onclick="sortBy('name')">Название</th>
+            <th onclick="sortBy('short')">Сокр.</th>
+            <th onclick="sortBy('lang')">Язык</th>
+            <th onclick="sortBy('section')">Раздел</th>
+            <th onclick="sortBy('type')">Тип</th>
+            <th onclick="sortBy('folder')">Папка</th>
+            <th onclick="sortBy('books')">Файлов</th>
+            <th>Действия</th>
+        </tr>
+    </thead>
+    <tbody id="rows"></tbody>
+</table>
+<div id="log"></div>
+
+<script language="JavaScript">
+var fso = new ActiveXObject("Scripting.FileSystemObject");
+var shell = new ActiveXObject("Shell.Application");
+var wsh = new ActiveXObject("WScript.Shell");
+
+function getAppDir() {
+    var p = unescape(location.pathname);
+    if (p.charAt(0) === '/') p = p.substring(1);
+    p = p.replace(/\//g, '\\');
+    return p.substring(0, p.lastIndexOf('\\'));
+}
+var APP_DIR = getAppDir();
+var LIBRARY_DIR = APP_DIR + "\\Library";
+// v7.5 keeps each kind of module in its own subfolder. Bibles is the primary
+// target for the verse-compare tool and "Add module" dialog; the rest are
+// listed for completeness and management.
+var SECTIONS = ["Bibles", "Books", "Commentaries", "Dictionaries"];
+var MODULES_DIR = LIBRARY_DIR + "\\Bibles"; // default for Add
+var USER_NAME = (function () {
+    try { return new ActiveXObject("WScript.Network").UserName; } catch(e) {}
+    try { return wsh.ExpandEnvironmentStrings("%USERNAME%"); } catch(e2) {}
+    return "_default";
+})();
+// In v7.5 BibleQuote stores its state in %APPDATA%\\BibleQuote (single folder,
+// no per-Windows-user split inside the install dir).
+var USER_DIR = (function () {
+    try {
+        var roaming = wsh.ExpandEnvironmentStrings("%APPDATA%");
+        if (roaming && roaming.indexOf("%") < 0) return roaming + "\\BibleQuote";
+    } catch (e) {}
+    return APP_DIR;
+})();
+
+var MODULES = [];
+var SORT_BY = "name";
+var SORT_ASC = true;
+
+function log(msg) {
+    var el = document.getElementById("log");
+    el.innerText += msg + "\n";
+    el.scrollTop = el.scrollHeight;
+}
+function toggleLog() {
+    var el = document.getElementById("log");
+    el.style.display = (el.style.display === "none" || !el.style.display) ? "block" : "none";
+}
+
+// --- File read with encoding detection ---
+function readWithCharset(path, charset) {
+    try {
+        var s = new ActiveXObject("ADODB.Stream");
+        s.Type = 2; s.Charset = charset; s.Open();
+        s.LoadFromFile(path);
+        var t = s.ReadText(); s.Close();
+        return t;
+    } catch (e) { return null; }
+}
+function readIni(path) {
+    if (!fso.FileExists(path)) return null;
+    var t = readWithCharset(path, "utf-8");
+    if (t == null || t.indexOf("\uFFFD") >= 0) {
+        var t2 = readWithCharset(path, "windows-1251");
+        if (t2 != null) t = t2;
+    }
+    return t;
+}
+function parseIni(text) {
+    var out = {};
+    if (!text) return out;
+    var lines = text.split(/\r?\n/);
+    for (var i = 0; i < lines.length; i++) {
+        var ln = lines[i];
+        if (i === 0 && ln.charCodeAt(0) === 0xFEFF) ln = ln.substring(1);
+        var t = ln.replace(/^\s+|\s+$/g, "");
+        if (!t || t.indexOf("//") === 0 || t.charAt(0) === "[") continue;
+        var eq = t.indexOf("=");
+        if (eq < 0) continue;
+        var key = t.substring(0, eq).replace(/^\s+|\s+$/g, "");
+        var val = t.substring(eq + 1).replace(/^\s+|\s+$/g, "");
+        out[key] = val;
+    }
+    return out;
+}
+
+function guessLang(folder) {
+    var f = folder.toLowerCase();
+    if (f.indexOf("ukr") >= 0 || f.indexOf("ukrain") >= 0) return "ukr";
+    if (f.indexOf("eng") >= 0 || f.indexOf("english") >= 0 || f.indexOf("kjv") >= 0 || f.indexOf("niv") >= 0 || f.indexOf("esv") >= 0 || f.indexOf("web") >= 0) return "eng";
+    if (f.indexOf("rus") >= 0 || f.indexOf("rst") >= 0 || f.indexOf("nrt") >= 0 || f.indexOf("synod") >= 0) return "rus";
+    return "rus";
+}
+
+function countBooks(folderPath) {
+    try {
+        var folder = fso.GetFolder(folderPath);
+        var cnt = 0;
+        var fc = new Enumerator(folder.Files);
+        for (; !fc.atEnd(); fc.moveNext()) {
+            var f = fc.item();
+            var n = String(f.Name).toLowerCase();
+            if (n.indexOf(".htm") > 0 || n.indexOf(".html") > 0) cnt++;
+        }
+        return cnt;
+    } catch (e) { return 0; }
+}
+
+// Look for bibleqt.ini at the immediate level or one level deeper (v7.5
+// modules sometimes have an extra nested folder — e.g. Bible_X\\Bible_X\\).
+// Returns the actual directory containing bibleqt.ini, or null.
+function findModuleDir(topFolder) {
+    if (fso.FileExists(topFolder.Path + "\\bibleqt.ini")) return topFolder;
+    try {
+        var inner = new Enumerator(topFolder.SubFolders);
+        for (; !inner.atEnd(); inner.moveNext()) {
+            var d = inner.item();
+            if (fso.FileExists(d.Path + "\\bibleqt.ini")) return d;
+        }
+    } catch (e) {}
+    return null;
+}
+
+function scanSection(section) {
+    var sectDir = LIBRARY_DIR + "\\" + section;
+    if (!fso.FolderExists(sectDir)) return;
+    var root = fso.GetFolder(sectDir);
+    var en = new Enumerator(root.SubFolders);
+    for (; !en.atEnd(); en.moveNext()) {
+        var top = en.item();
+        var folderName = String(top.Name);
+        var modDir = findModuleDir(top);
+        var iniPath = modDir ? modDir.Path + "\\bibleqt.ini" : null;
+        var rec = {
+            folder: folderName,
+            section: section,
+            path: (modDir ? modDir.Path : top.Path),
+            topPath: top.Path,
+            name: folderName,
+            short: "",
+            lang: "other",
+            type: "unknown",
+            books: 0
+        };
+        var txt = iniPath ? readIni(iniPath) : null;
+        if (txt) {
+            var ini = parseIni(txt);
+            if (ini["BibleName"]) rec.name = ini["BibleName"];
+            else if (ini["ModuleName"]) rec.name = ini["ModuleName"];
+            if (ini["BibleShortName"]) rec.short = ini["BibleShortName"];
+            var isBible = String(ini["Bible"] || "").toUpperCase().indexOf("Y") === 0;
+            var hasStrong = String(ini["StrongNumbers"] || "").toUpperCase().indexOf("Y") === 0
+                          || String(ini["UseStrongNumbers"] || "").toUpperCase().indexOf("Y") === 0;
+            // Section drives default type; INI flags can refine it
+            if (hasStrong) rec.type = "strong";
+            else if (isBible) rec.type = "bible";
+            else if (section === "Commentaries") rec.type = "comm";
+            else if (section === "Books") rec.type = "book";
+            else if (section === "Dictionaries") rec.type = "dict";
+            else rec.type = "unknown";
+            var lng = (ini["Language"] || "").toLowerCase();
+            if (lng.indexOf("rus") >= 0 || lng === "ru") rec.lang = "rus";
+            else if (lng.indexOf("ukr") >= 0 || lng === "uk") rec.lang = "ukr";
+            else if (lng.indexOf("eng") >= 0 || lng === "en") rec.lang = "eng";
+            else rec.lang = guessLang(folderName);
+        } else {
+            rec.lang = guessLang(folderName);
+            if (section === "Commentaries") rec.type = "comm";
+            else if (section === "Books") rec.type = "book";
+            else if (section === "Dictionaries") rec.type = "dict";
+        }
+        rec.books = countBooks(rec.path);
+        MODULES.push(rec);
+    }
+}
+
+function scanModules() {
+    MODULES = [];
+    if (!fso.FolderExists(LIBRARY_DIR)) {
+        log("Папка Library не найдена: " + LIBRARY_DIR);
+        return;
+    }
+    for (var s = 0; s < SECTIONS.length; s++) scanSection(SECTIONS[s]);
+    log("Найдено модулей: " + MODULES.length);
+}
+
+function htmlEscape(s) {
+    return String(s == null ? "" : s).replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/"/g,"&quot;");
+}
+
+function langLabel(l) {
+    if (l === "rus") return '<span class="lang-rus">RUS</span>';
+    if (l === "ukr") return '<span class="lang-ukr">UKR</span>';
+    if (l === "eng") return '<span class="lang-eng">ENG</span>';
+    return '<span class="lang-other">' + htmlEscape(l) + '</span>';
+}
+function typeLabel(t) {
+    if (t === "bible") return '<span class="type-bible">Библия</span>';
+    if (t === "strong") return '<span class="type-strong">+ Стронг</span>';
+    if (t === "comm") return '<span class="type-comm">Коммент.</span>';
+    if (t === "book") return '<span class="type-book">Книга</span>';
+    if (t === "dict") return '<span class="type-dict">Словарь</span>';
+    return '<span class="type-unknown">?</span>';
+}
+
+function sortBy(field) {
+    if (SORT_BY === field) SORT_ASC = !SORT_ASC;
+    else { SORT_BY = field; SORT_ASC = true; }
+    render();
+}
+
+function render() {
+    var filter = document.getElementById("filter").value.toLowerCase().replace(/^\s+|\s+$/g,"");
+    var langF = document.getElementById("langFilter").value;
+    var typeF = document.getElementById("typeFilter").value;
+    var sectF = document.getElementById("sectFilter").value;
+
+    var rows = MODULES.slice();
+    rows.sort(function (a, b) {
+        var x = a[SORT_BY], y = b[SORT_BY];
+        if (typeof x === "string") { x = x.toLowerCase(); y = String(y).toLowerCase(); }
+        if (x < y) return SORT_ASC ? -1 : 1;
+        if (x > y) return SORT_ASC ? 1 : -1;
+        return 0;
+    });
+
+    var html = [];
+    var shown = 0;
+    for (var i = 0; i < rows.length; i++) {
+        var m = rows[i];
+        if (sectF && m.section !== sectF) continue;
+        if (langF && m.lang !== langF) continue;
+        if (typeF && m.type !== typeF) continue;
+        if (filter) {
+            var hay = (m.name + " " + m.short + " " + m.folder + " " + m.section).toLowerCase();
+            if (hay.indexOf(filter) < 0) continue;
+        }
+        shown++;
+        var fEsc = htmlEscape(m.folder).replace(/\'/g, "\\\'");
+        var sEsc = htmlEscape(m.section).replace(/\'/g, "\\\'");
+        html.push(
+            '<tr>' +
+                '<td>' + htmlEscape(m.name) + '</td>' +
+                '<td>' + htmlEscape(m.short) + '</td>' +
+                '<td>' + langLabel(m.lang) + '</td>' +
+                '<td class="sect">' + htmlEscape(m.section) + '</td>' +
+                '<td>' + typeLabel(m.type) + '</td>' +
+                '<td class="folder">' + htmlEscape(m.folder) + '</td>' +
+                '<td>' + m.books + '</td>' +
+                '<td class="actions">' +
+                    '<button class="btn-open" onclick="openFolder(\'' + sEsc + '\',\'' + fEsc + '\')">Папка</button>' +
+                    '<button class="btn-del" onclick="deleteModule(\'' + sEsc + '\',\'' + fEsc + '\')">Удалить</button>' +
+                '</td>' +
+            '</tr>'
+        );
+    }
+    document.getElementById("rows").innerHTML = html.join("");
+    var bySect = {};
+    for (var k = 0; k < MODULES.length; k++) {
+        bySect[MODULES[k].section] = (bySect[MODULES[k].section] || 0) + 1;
+    }
+    var sectStats = [];
+    for (var s = 0; s < SECTIONS.length; s++) {
+        sectStats.push(SECTIONS[s] + ": " + (bySect[SECTIONS[s]] || 0));
+    }
+    document.getElementById("summary").innerText =
+        "Всего: " + MODULES.length + " (" + sectStats.join(", ") + "). Показано: " + shown +
+        ".   Корень: " + LIBRARY_DIR;
+    document.getElementById("status").innerText = "Готово";
+}
+
+function openLibrary() {
+    wsh.Run('explorer.exe "' + LIBRARY_DIR + '"', 1, false);
+}
+function openStateDir() {
+    if (fso.FolderExists(USER_DIR)) wsh.Run('explorer.exe "' + USER_DIR + '"', 1, false);
+    else alert("Папка состояния ещё не создана: " + USER_DIR);
+}
+function openFolder(section, name) {
+    var path = LIBRARY_DIR + "\\" + section + "\\" + name;
+    if (fso.FolderExists(path)) wsh.Run('explorer.exe "' + path + '"', 1, false);
+}
+
+function deleteModule(section, name) {
+    var sectDir = LIBRARY_DIR + "\\" + section;
+    var path = sectDir + "\\" + name;
+    if (!fso.FolderExists(path)) { alert("Папка не найдена: " + path); return; }
+    var ok = confirm(
+        "Удалить модуль \"" + name + "\" (" + section + ")?\n\n" +
+        "Папка будет перемещена в Корзину.\n" +
+        "BibleQuote при следующем запуске пересоздаст кэш."
+    );
+    if (!ok) return;
+
+    // Move to Recycle Bin via Shell verb
+    try {
+        var parent = shell.NameSpace(sectDir);
+        var item = parent.ParseName(name);
+        if (!item) { alert("Не найдено в Shell: " + name); return; }
+        item.InvokeVerb("delete");
+        log("Удалено в корзину: " + section + "\\" + name);
+    } catch (e) {
+        if (!confirm("Не удалось отправить в Корзину. Удалить навсегда?")) return;
+        try { fso.DeleteFolder(path, true); log("Удалено навсегда: " + section + "\\" + name); }
+        catch (e2) { alert("Ошибка удаления: " + e2.message); return; }
+    }
+
+    // In v7.5 BibleQuote rebuilds cached.lst on the next launch when a module
+    // folder disappears — there's no need to clear state ourselves.
+    setTimeout(function () {
+        rescan();
+        alert("Модуль удалён.");
+    }, 300);
+}
+
+// Heuristic: pick destination section based on bibleqt.ini flags.
+function guessSection(srcPath) {
+    var ini = readIni(srcPath + "\\bibleqt.ini");
+    if (!ini) return "Bibles";
+    var p = parseIni(ini);
+    if (String(p["Bible"] || "").toUpperCase().indexOf("Y") === 0) return "Bibles";
+    var name = String(p["ModuleName"] || p["BibleName"] || "").toLowerCase();
+    if (name.indexOf("коммент") >= 0 || name.indexOf("comment") >= 0) return "Commentaries";
+    if (name.indexOf("словар") >= 0 || name.indexOf("diction") >= 0) return "Dictionaries";
+    return "Books";
+}
+
+function addModule() {
+    try {
+        var f = shell.BrowseForFolder(0, "Выберите папку модуля для добавления", 0, "");
+        if (!f) return;
+        var srcPath = f.Self.Path;
+        var srcName = f.Title;
+        if (!fso.FolderExists(srcPath)) { alert("Не папка."); return; }
+
+        if (!fso.FileExists(srcPath + "\\bibleqt.ini")) {
+            if (!confirm("В выбранной папке нет bibleqt.ini. Всё равно скопировать (в Library\\Bibles)?")) return;
+        }
+
+        var section = guessSection(srcPath);
+        var customSect = prompt(
+            "В какой раздел добавить?\n(Bibles / Books / Commentaries / Dictionaries)",
+            section
+        );
+        if (!customSect) return;
+        var ok = false;
+        for (var i = 0; i < SECTIONS.length; i++) if (SECTIONS[i] === customSect) { ok = true; break; }
+        if (!ok) { alert("Неизвестный раздел: " + customSect); return; }
+
+        var sectDir = LIBRARY_DIR + "\\" + customSect;
+        if (!fso.FolderExists(sectDir)) fso.CreateFolder(sectDir);
+
+        var destPath = sectDir + "\\" + srcName;
+        if (fso.FolderExists(destPath)) {
+            alert("Модуль с таким именем уже есть в " + customSect + ": " + srcName);
+            return;
+        }
+        fso.CopyFolder(srcPath, destPath, true);
+        log("Скопирован в " + customSect + ": " + srcName);
+        rescan();
+        alert("Модуль добавлен: " + customSect + "\\" + srcName);
+    } catch (e) {
+        alert("Ошибка: " + e.message);
+    }
+}
+
+// In v7.5 the state lives in %APPDATA%\\BibleQuote\\ as plain files. We rename
+// the volatile ones to .bak so BibleQuote rebuilds them on next launch. We do
+// NOT touch BibleQuote.ini (user preferences), TagsDb.bqd (tags) or
+// UserMemos.mls (notes) — those hold user data, not crash-prone caches.
+function backupAndDelete(filePath, label) {
+    if (!fso.FileExists(filePath)) return;
+    var bak = filePath + ".bak";
+    try {
+        if (fso.FileExists(bak)) fso.DeleteFile(bak, true);
+        fso.MoveFile(filePath, bak);
+        log("Сброшен: " + label + " -> .bak");
+    } catch (e) {
+        try { fso.DeleteFile(filePath, true); log("Удалён: " + label); }
+        catch (e2) { log("Не удалось сбросить " + label + ": " + e2.message); }
+    }
+}
+function resetState() {
+    if (!fso.FolderExists(USER_DIR)) {
+        log("Папка состояния не найдена: " + USER_DIR);
+        return;
+    }
+    // Volatile state files — safe to drop
+    var volatile = ["cached.lst", "hotmodules.lst", "tabs_config.json",
+                    "layout_forms.dat", "bqErr.log", "bibleqt_bookmarks.ini"];
+    for (var i = 0; i < volatile.length; i++) {
+        backupAndDelete(USER_DIR + "\\" + volatile[i], volatile[i]);
+    }
+}
+
+function runReset() {
+    if (!confirm(
+        "Сбросить состояние BibleQuote 7.5?\n\n" +
+        "Будут переименованы в .bak (в папке состояния):\n" +
+        "  cached.lst, hotmodules.lst, tabs_config.json,\n" +
+        "  layout_forms.dat, bqErr.log, bibleqt_bookmarks.ini\n\n" +
+        "Сохраняются: BibleQuote.ini (настройки), TagsDb.bqd (теги), UserMemos.mls (заметки).\n\n" +
+        "Полезно если BibleQuote крашится при запуске или не видит новые модули."
+    )) return;
+    resetState();
+    alert("Готово. Состояние сброшено. Запустите BibleQuote заново.");
+}
+
+function rescan() {
+    document.getElementById("status").innerText = "Сканирую...";
+    setTimeout(function () { scanModules(); render(); }, 30);
+}
+
+window.onload = function () {
+    log("APP_DIR    = " + APP_DIR);
+    log("LIBRARY    = " + LIBRARY_DIR);
+    log("STATE_DIR  = " + USER_DIR);
+    log("USER       = " + USER_NAME);
+    window.resizeTo(1200, 750);
+    rescan();
+};
+</script>
+</body>
+</html>
